@@ -1,0 +1,81 @@
+# OmniSVG Stage 2 (code-complement) - 单卡 A6000，few-shot 1-shot：stage2_real_v11_1shot（每字前 1 个字形为 seen）
+# 数据 add_noise_to_png_v11：S_d 只做整段笔画缺失 + 带斜角的直线断口（无圆形残缺，形态对齐 real31_2_vt），S_e 同 v9 逐变体随机位姿
+# 10 字 × 1 字形 × 20 变体 = 200 条 → 50 步/epoch，16 epoch = 800 步（与 4-shot 的 800 步相当），每 200 步存一次
+# 基于 train_config_cc_a100fat_fsdp.yaml（多卡预训练配置）改成单卡小数据微调：
+#   - 打开 gradient checkpointing：输入最长 1524 + 输出 2048 + 448 图像，48GB 不开会 OOM
+#   - 720 样本按长度过滤后剩 702 条 × batch 1 × accum 4 → 175 步/epoch，6 epoch = 1050 步
+#   - 学习率参考第一阶段：从预训练权重在小数据上起训时 6e-5 有效、3e-5 基本训不动，取 5e-5
+#   - 不做字形增强：complete 任务的 json 残缺 SVG 不会跟着变换，增强会让图像和条件错位
+
+# ==============================================================================
+# Model Configuration
+# ==============================================================================
+model:
+  size: "4B"
+  use_flash_attn: true
+  torch_dtype: "bfloat16"
+  use_gradient_checkpointing: true
+
+# ==============================================================================
+# Data Configuration
+# ==============================================================================
+data:
+  target_image_size: 448
+
+  # 输入总长度（prompt + partial_svg 的总预算），与 train_config_code_complement.yaml 一致
+  text_max_length: 1524
+
+  text_source_probabilities:
+    detail_description: 0.60
+    brief_description: 0.40
+
+# ==============================================================================
+# Training Configuration
+# ==============================================================================
+training:
+  learning_rate: 5.0e-5
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+
+  epochs: 16
+
+  gradient_accumulation_steps: 4
+
+  scheduler:
+    type: "cosine"
+    warmup_steps: 60
+    num_cycles: 0.5
+
+  task_balance:
+    initial_text_only_ratio: 0.0
+    code_complement_ratio: 1.0
+    skeleton_cot: true
+
+  loss_weights:
+    text_task: 0.0
+    image_task: 0.0
+    code_complement_task: 1.0
+
+# ==============================================================================
+# Logging and Checkpointing
+# ==============================================================================
+logging:
+  log_every: 15
+  # train.py 不会额外存最后一步，save_every 需整除总步数（按日志 Total Steps 设置）
+  save_every: 200
+  val_every: 100
+  val_max_samples: 80
+
+# ==============================================================================
+# DataLoader Configuration
+# ==============================================================================
+dataloader:
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 4
+
+# ==============================================================================
+# Random Seed
+# ==============================================================================
+seed: 2023

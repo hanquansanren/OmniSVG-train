@@ -158,3 +158,4 @@ api_eval/*
 scripts/submit_eval_j*
 metrics/*.csv
 metrics/*.tsv
+docs

@@ -964,6 +964,8 @@ def prepare_code_complement_inputs(svg_path, image, condition_max_length=None):
 
     base_name = os.path.splitext(os.path.basename(svg_path))[0]
     codepoint, _, font_name = base_name.partition("_")
+    if codepoint[:1] in ("U", "u") and len(codepoint) > 1:
+        codepoint = codepoint[1:]
     try:
         char = chr(int(codepoint, 16))
     except ValueError:

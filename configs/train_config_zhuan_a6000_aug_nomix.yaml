@@ -1,0 +1,87 @@
+# 第 5 轮（通宵 R5）：只做字形增强、不混合成数据 —— 与 R4 对照，拆分"增强"与"混数据"各自的贡献。
+# 初始权重：第 3 轮 best_model。720 样本 → 180 步/epoch，12 epoch = 2160 步（与 R4 同步数）。
+
+# ==============================================================================
+# Model Configuration
+# ==============================================================================
+model:
+  size: "4B"
+  use_flash_attn: true
+  torch_dtype: "bfloat16"
+
+  # 48GB 显存下 448 分辨率不开会 OOM；只影响速度，不影响结果
+  use_gradient_checkpointing: true
+
+# ==============================================================================
+# Data Configuration
+# ==============================================================================
+data:
+  target_image_size: 448
+
+  max_seq_length: 2048
+  text_max_length: 50
+
+  text_source_probabilities:
+    detail_description: 0.60
+    brief_description: 0.40
+
+  mix_data_dir: ""
+  mix_num_samples: 0
+
+# ==============================================================================
+# Joint glyph augmentation (train only; coordinates in the 200x200 viewBox)
+# ==============================================================================
+augment:
+  prob: 0.8
+  scale: 0.10          # 缩放 0.9–1.1
+  rotate: 8.0          # ±8°
+  translate: 0.08      # ±16 单位
+  elastic_alpha: 4.0   # 最大弹性位移（单位）
+  elastic_sigma: 25.0  # 位移场平滑尺度（单位）
+
+# ==============================================================================
+# Training Configuration
+# ==============================================================================
+training:
+  learning_rate: 2.0e-5
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+
+  epochs: 12
+
+  gradient_accumulation_steps: 4
+
+  scheduler:
+    type: "cosine"
+    warmup_steps: 60
+    num_cycles: 0.5
+
+  task_balance:
+    initial_text_only_ratio: 0.0
+
+  loss_weights:
+    text_task: 0
+    image_task: 1.0
+
+# ==============================================================================
+# Logging and Checkpointing
+# ==============================================================================
+logging:
+  log_every: 15
+  # 每个 step 检查点 22GB；每个 epoch 存一次，共 4 个（约 88GB）
+  save_every: 540
+  val_every: 270
+
+# ==============================================================================
+# DataLoader Configuration
+# ==============================================================================
+dataloader:
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 4
+
+# ==============================================================================
+# Random Seed
+# ==============================================================================
+seed: 2023

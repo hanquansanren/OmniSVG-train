@@ -1,0 +1,50 @@
+# 单卡 A6000，FZCaoQBLSJW V12 stage1 old2new，只训 2 个 epoch。
+# 超参与 train_config_zhuan_a6000.yaml 相同，只改训练长度和存档频率：
+#   - 60885 条训练样本，batch 1 × accum 4 → 约 15221 步/epoch，2 epoch ≈ 30442 步
+#   - 每个完整 checkpoint 约 22GB。save_every=2000 时大约 15 份，加上 best_model，
+#     在约 500GB 空闲空间内放得下
+#   - val_every=4000，全程大约验证 7 次；val_max_samples=500，只用验证集前 500 条
+
+model:
+  size: "4B"
+  use_flash_attn: true
+  torch_dtype: "bfloat16"
+  use_gradient_checkpointing: true
+
+data:
+  target_image_size: 448
+  max_seq_length: 2048
+  text_max_length: 50
+  text_source_probabilities:
+    detail_description: 0.60
+    brief_description: 0.40
+
+training:
+  learning_rate: 1.0e-4
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+  epochs: 2
+  gradient_accumulation_steps: 4
+  scheduler:
+    type: "cosine"
+    warmup_steps: 60
+    num_cycles: 0.5
+  task_balance:
+    initial_text_only_ratio: 0.0
+  loss_weights:
+    text_task: 0
+    image_task: 1.0
+
+logging:
+  log_every: 50
+  save_every: 2000
+  val_every: 4000
+  val_max_samples: 500
+
+dataloader:
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 4
+
+seed: 2023

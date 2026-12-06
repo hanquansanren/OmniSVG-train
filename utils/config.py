@@ -287,6 +287,18 @@ class TrainConfig:
     
     # DataLoader
     num_workers: int = 8
+
+    # Joint glyph augmentation of (png, svg) for training samples; prob 0 disables
+    aug_prob: float = 0.0
+    aug_scale: float = 0.10
+    aug_rotate: float = 8.0
+    aug_translate: float = 0.08
+    aug_elastic_alpha: float = 4.0
+    aug_elastic_sigma: float = 25.0
+
+    # Extra training data mixed in (same layout as data_dir); "" disables
+    mix_data_dir: str = ""
+    mix_num_samples: int = 0  # random subset size drawn from mix_data_dir/train_meta.csv; 0 = all
     
     # Seed
     seed: int = 2023
@@ -311,6 +323,7 @@ class TrainConfig:
         scheduler = training.get('scheduler', {})
         logging = config.get('logging', {})
         dataloader = config.get('dataloader', {})
+        augment = config.get('augment', {}) or {}
         text_probs = data.get('text_source_probabilities', {})
 
         def as_float(value: Any, default: float) -> float:
@@ -356,6 +369,14 @@ class TrainConfig:
             val_every=as_int(logging.get('val_every'), 5000),
             val_max_samples=as_int(logging.get('val_max_samples'), 0),
             num_workers=as_int(dataloader.get('num_workers'), 8),
+            aug_prob=as_float(augment.get('prob'), 0.0),
+            aug_scale=as_float(augment.get('scale'), 0.10),
+            aug_rotate=as_float(augment.get('rotate'), 8.0),
+            aug_translate=as_float(augment.get('translate'), 0.08),
+            aug_elastic_alpha=as_float(augment.get('elastic_alpha'), 4.0),
+            aug_elastic_sigma=as_float(augment.get('elastic_sigma'), 25.0),
+            mix_data_dir=str(data.get('mix_data_dir', '') or ''),
+            mix_num_samples=as_int(data.get('mix_num_samples'), 0),
             seed=as_int(config.get('seed'), 2023),
         )
 

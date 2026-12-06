@@ -35,6 +35,7 @@ except ImportError:
     print("Warning: deepsvg not available. SVG parsing may be limited.")
 
 from .config import TokenizationConfig, TrainConfig
+from .glyph_augment import GlyphAugmentConfig, augment_glyph
 
 
 class SVGTokenizer:
@@ -198,6 +199,7 @@ class OmniSVGDataset(Dataset):
         
         # Options
         target_image_size: int = 448,
+        augment: bool = False,
     ):
         """
         Initialize OmniSVG dataset.
@@ -226,6 +228,15 @@ class OmniSVGDataset(Dataset):
         self.train_config = train_config or TrainConfig()
         self.enable_code_complement = self.train_config.enable_code_complement
         self.enable_skeleton_cot = self.train_config.enable_skeleton_cot
+        tc = self.train_config
+        self.augment_cfg = GlyphAugmentConfig(
+            prob=tc.aug_prob if augment else 0.0,
+            scale=tc.aug_scale,
+            rotate=tc.aug_rotate,
+            translate=tc.aug_translate,
+            elastic_alpha=tc.aug_elastic_alpha,
+            elastic_sigma=tc.aug_elastic_sigma,
+        )
         
         # Initialize SVG tokenizer
         self.svg_tokenizer = SVGTokenizer(self.token_config)
@@ -473,7 +484,11 @@ class OmniSVGDataset(Dataset):
         # Load and tokenize SVG
         svg_path = self._find_file(uid, '.svg', self.svg_folder, self.svg_index)
         if svg_path and os.path.exists(svg_path) and DEEPSVG_AVAILABLE:
-            svg = SVG.load_svg(svg_path)
+            with open(svg_path, "r", encoding="utf-8") as f:
+                svg_str = f.read()
+            if self.augment_cfg.enabled:
+                image, svg_str = augment_glyph(image, svg_str, self.augment_cfg)
+            svg = SVG.from_str(svg_str)
             svg_tensors, color_tensors = svg.to_tensor(concat_groups=False, PAD_VAL=0)
             svg_tokens = self.svg_tokenizer.tokenize_svg_tensors(svg_tensors, color_tensors)
         else:

@@ -37,14 +37,19 @@ if [ ! -f ./inference.py ] || [ ! -f ./metrics/eval_svg_tasks.py ]; then
   exit 1
 fi
 
-# 可选：激活 conda 环境（为空则使用当前环境）
-module load anaconda3
-source activate svg
-# CONDA_ENV="${CONDA_ENV:-}"
-# if [ -n "$CONDA_ENV" ]; then
-#   source "$(conda info --base)/etc/profile.d/conda.sh"
-#   conda activate "$CONDA_ENV"
-# fi
+# 激活 conda 环境：集群上用 module + svg；本机无 module，默认用 omni_test（CONDA_ENV="" 则使用当前环境）
+if command -v module >/dev/null 2>&1; then
+  module load anaconda3
+  source activate "${CONDA_ENV:-svg}"
+else
+  CONDA_ENV="${CONDA_ENV-omni_test}"
+  if [ -n "$CONDA_ENV" ]; then
+    set +u
+    source "$(conda info --base)/etc/profile.d/conda.sh"
+    conda activate "$CONDA_ENV"
+    set -u
+  fi
+fi
 
 PYTHON="${PYTHON:-python}"
 # 评测需要 cairosvg / scikit-image / lpips；若与推理环境不同可单独指定
@@ -55,8 +60,8 @@ TASKS="${TASKS:-img2svg}"
 # all = 推理 + 评测；infer = 只推理；eval = 只评测（复用已有推理结果）
 STAGE="${STAGE:-all}"
 
-TEST_DIR_IMG2SVG="${TEST_DIR_IMG2SVG:-./eval/eval_task1_1}"
-TEST_DIR_COMPLETE="${TEST_DIR_COMPLETE:-./eval/stage1_old2new_real_val}"
+TEST_DIR_IMG2SVG="${TEST_DIR_IMG2SVG:-./eval/stage1_old2new_real_val}"
+TEST_DIR_COMPLETE="${TEST_DIR_COMPLETE:-./eval/eval_task2}"
 
 INFER_CONFIG_IMG2SVG="${INFER_CONFIG_IMG2SVG:-./configs/config_zhuan.yaml}"
 INFER_CONFIG_COMPLETE="${INFER_CONFIG_COMPLETE:-./configs/config_code_complement.yaml}"
@@ -98,7 +103,7 @@ SKELETON_COT="${SKELETON_COT:-true}"          # 仅对 code-complement 生效
 REPLACE_BACKGROUND="${REPLACE_BACKGROUND:-false}"
 # 仅对 img2svg 生效。greedy 时每张图只生成 1 个候选，NUM_CANDIDATES 无效
 GREEDY_IMG2SVG="${GREEDY_IMG2SVG:-true}"
-REPETITION_PENALTY_IMG2SVG="${REPETITION_PENALTY_IMG2SVG:-1.0}"
+REPETITION_PENALTY_IMG2SVG="${REPETITION_PENALTY_IMG2SVG:-1.05}"
 # 追加传给 inference.py 的参数，例如: EXTRA_INFER_ARGS="--temperature 0.3 --verbose"
 EXTRA_INFER_ARGS="${EXTRA_INFER_ARGS:-}"
 
@@ -114,7 +119,7 @@ NO_LPIPS="${NO_LPIPS:-false}"
 EXTRA_EVAL_ARGS="${EXTRA_EVAL_ARGS:-}"
 # true 时额外用 scripts/postprocess_svg.py 清理 SVG（去离群小段/重描截断），写到 <pred_dir>_pp/
 # 并同时评测原始与后处理结果。complete 任务只清理 *_completion.svg，残缺部分不动
-POSTPROCESS="${POSTPROCESS:-false}"
+POSTPROCESS="${POSTPROCESS:-true}"
 # 追加传给 postprocess_svg.py 的参数，例如: POSTPROCESS_ARGS="--lookahead 12 --jump 20"
 POSTPROCESS_ARGS="${POSTPROCESS_ARGS:-}"
 
@@ -142,6 +147,8 @@ fi
 
 export OMP_NUM_THREADS="${OMP_NUM_THREADS:-8}"
 export TOKENIZERS_PARALLELISM=false
+# CUDA 默认按算力排序，与 nvidia-smi 编号不一致（本机 A6000 会被排到最后）
+export CUDA_DEVICE_ORDER="${CUDA_DEVICE_ORDER:-PCI_BUS_ID}"
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
 LOG_DIR="$OUTPUT_ROOT/logs"

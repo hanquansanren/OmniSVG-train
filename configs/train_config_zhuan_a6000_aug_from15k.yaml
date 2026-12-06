@@ -1,0 +1,88 @@
+# 第 7 轮（通宵 R7）：从预训练 step_15000 直接起训，增强 + 混 1440 条合成数据。
+# 不经过前三轮"记字形"的权重，论文里的训练流程更干净。
+# 720 + 1440 = 2160 样本 → 540 步/epoch，6 epoch = 3240 步。
+
+# ==============================================================================
+# Model Configuration
+# ==============================================================================
+model:
+  size: "4B"
+  use_flash_attn: true
+  torch_dtype: "bfloat16"
+
+  # 48GB 显存下 448 分辨率不开会 OOM；只影响速度，不影响结果
+  use_gradient_checkpointing: true
+
+# ==============================================================================
+# Data Configuration
+# ==============================================================================
+data:
+  target_image_size: 448
+
+  max_seq_length: 2048
+  text_max_length: 50
+
+  text_source_probabilities:
+    detail_description: 0.60
+    brief_description: 0.40
+
+  mix_data_dir: "/data/phd23_weiguang_zhang/works/svg_generation/phd23_weiguang_zhang_3/noisy_stage3/FZCaoQBLSJW/stage1_old2new"
+  mix_num_samples: 1440
+
+# ==============================================================================
+# Joint glyph augmentation (train only; coordinates in the 200x200 viewBox)
+# ==============================================================================
+augment:
+  prob: 0.8
+  scale: 0.10          # 缩放 0.9–1.1
+  rotate: 8.0          # ±8°
+  translate: 0.08      # ±16 单位
+  elastic_alpha: 4.0   # 最大弹性位移（单位）
+  elastic_sigma: 25.0  # 位移场平滑尺度（单位）
+
+# ==============================================================================
+# Training Configuration
+# ==============================================================================
+training:
+  learning_rate: 3.0e-5
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+
+  epochs: 6
+
+  gradient_accumulation_steps: 4
+
+  scheduler:
+    type: "cosine"
+    warmup_steps: 60
+    num_cycles: 0.5
+
+  task_balance:
+    initial_text_only_ratio: 0.0
+
+  loss_weights:
+    text_task: 0
+    image_task: 1.0
+
+# ==============================================================================
+# Logging and Checkpointing
+# ==============================================================================
+logging:
+  log_every: 15
+  # 每个 step 检查点 22GB；1080 步存一次，共 3 个
+  save_every: 1080
+  val_every: 540
+
+# ==============================================================================
+# DataLoader Configuration
+# ==============================================================================
+dataloader:
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 4
+
+# ==============================================================================
+# Random Seed
+# ==============================================================================
+seed: 2023

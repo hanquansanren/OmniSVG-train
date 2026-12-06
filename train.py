@@ -954,7 +954,33 @@ def train(args, config: OmniSVGConfig):
         token_config=config.tokenization,
         train_config=config.training,
         target_image_size=config.training.target_image_size,
+        augment=True,
     )
+    if config.training.aug_prob > 0:
+        accelerator.print(f"Glyph augmentation on train set: prob={config.training.aug_prob}")
+
+    mix_dir = config.training.mix_data_dir
+    if mix_dir:
+        mix_dataset = OmniSVGDataset(
+            meta_file=os.path.join(mix_dir, "train_meta.csv"),
+            svg_folder=os.path.join(mix_dir, "svg"),
+            png_folder=os.path.join(mix_dir, "png"),
+            max_len=config.training.max_seq_length,
+            text_len=config.training.text_max_length,
+            tokenizer=tokenizer,
+            processor=processor,
+            token_config=config.tokenization,
+            train_config=config.training,
+            target_image_size=config.training.target_image_size,
+            augment=True,
+        )
+        n_mix = config.training.mix_num_samples
+        if 0 < n_mix < len(mix_dataset):
+            idx = np.random.default_rng(config.training.seed).choice(len(mix_dataset), n_mix, replace=False)
+            mix_dataset = torch.utils.data.Subset(mix_dataset, sorted(idx.tolist()))
+        accelerator.print(f"Mixing {len(mix_dataset)} samples from {mix_dir} "
+                          f"into {len(train_dataset)} train samples")
+        train_dataset = torch.utils.data.ConcatDataset([train_dataset, mix_dataset])
     
     val_dataset = OmniSVGDataset(
         meta_file=val_csv,
