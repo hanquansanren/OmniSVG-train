@@ -50,8 +50,9 @@ MAX_SEQ_LENGTH=2048
 
 # Data directory (should contain: train_meta.csv, val_meta.csv, svg/, png/)
 _LOCAL_DATA_ROOT="/data/phd23_weiguang_zhang/works/svg"
-DATA_DIR_CANDIDATES=("${_LOCAL_DATA_ROOT}/stage1_old2new_real_v12"
-                     "${_LOCAL_DATA_ROOT}/stage1_old2new")
+# stage1_old2new_real_v12 (without _noeval) contains the 80 samples of eval/stage1_old2new_v12; never train on it.
+DATA_DIR_CANDIDATES=("${_LOCAL_DATA_ROOT}/noisy_stage_v12_FZCaoQBLSJW/stage1_old2new"
+                     "${_LOCAL_DATA_ROOT}/stage1_old2new_real_v12_noeval")
 
 if [ -z "${DATA_DIR:-}" ]; then
   DATA_DIR=""
@@ -81,8 +82,9 @@ PROJECT_NAME="omnisvg_4b_a6000_$(date +%Y%m%d_%H%M%S)"
 #   - "/path/to/checkpoint": Resume from specific checkpoint
 # Note: --resume_state_dir from a multi-GPU run cannot be restored here
 # (random_states_<rank>.pkl must match the number of processes).
-RESUME_CHECKPOINT_CANDIDATES=("/data/phd23_weiguang_zhang/works/svg/step_15000/model.safetensors"
-    "/data/phd23_weiguang_zhang/works/svg/models--OmniSVG--OmniSVG1.1_4B/snapshots/e4d03a89aaa28468520b45dc2541098102264d4e/pytorch_model.bin")
+# Round 2 starts from the official OmniSVG1.1_4B weights so no V6-era glyph prior is inherited;
+# pass RESUME_CHECKPOINT=/data/phd23_weiguang_zhang/works/svg/step_15000/model.safetensors for the old start.
+RESUME_CHECKPOINT_CANDIDATES=("/data/phd23_weiguang_zhang/works/svg/models--OmniSVG--OmniSVG1.1_4B/snapshots/e4d03a89aaa28468520b45dc2541098102264d4e/pytorch_model.bin")
 if [ -z "${RESUME_CHECKPOINT:-}" ]; then
     RESUME_CHECKPOINT=""
     for _p in "${RESUME_CHECKPOINT_CANDIDATES[@]}"; do
