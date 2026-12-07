@@ -98,10 +98,9 @@ fi
 #   - "": Start from scratch
 #   - "auto": Download and use official OmniSVG checkpoint
 #   - "/path/to/checkpoint": file or step_N directory (model.safetensors / pytorch_model.bin inside)
-# Round 2 starts from the official OmniSVG1.1_4B weights (the 4 skeleton-CoT tokens are added by
-# load_state_dict_flexible); pass RESUME_CHECKPOINT=/data/phd23_weiguang_zhang/works/svg/step_330000/model.safetensors
-# for the old start.
-RESUME_CHECKPOINT_CANDIDATES=("/data/phd23_weiguang_zhang/works/svg/models--OmniSVG--OmniSVG1.1_4B/snapshots/e4d03a89aaa28468520b45dc2541098102264d4e/pytorch_model.bin")
+# Stage 2 keeps the completion-pretrained step_330000 as its start (the official base has no completion skill).
+RESUME_CHECKPOINT_CANDIDATES=("/data/phd23_weiguang_zhang/works/svg/step_330000/model.safetensors"
+    "/data/phd23_weiguang_zhang/works/svg/step_330000/pytorch_model.bin")
 if [ -z "${RESUME_CHECKPOINT:-}" ]; then
     RESUME_CHECKPOINT=""
     for _p in "${RESUME_CHECKPOINT_CANDIDATES[@]}"; do

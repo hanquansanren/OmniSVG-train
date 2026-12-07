@@ -1,0 +1,51 @@
+# Stage 2 (code-complement) on FZCaoQBLSJW V12 S_d_label_flat, single A6000, from step_330000.
+#   60885 train samples, batch 1 x accum 4 -> ~15.2k optimizer steps for 1 epoch (~3.2 s/step, ~14 h)
+#   save_every 2000 -> 7 step_* checkpoints (~22GB each incl. optimizer.bin); scripts/storage_guard.sh prunes
+#   optimizer states if /data drops below 100GB
+#   val: first 500 of the FZCao val split; checkpoints are picked on eval/stage2_v12 in the second half
+
+model:
+  size: "4B"
+  use_flash_attn: true
+  torch_dtype: "bfloat16"
+  use_gradient_checkpointing: true
+
+data:
+  target_image_size: 448
+  text_max_length: 1524
+  text_source_probabilities:
+    detail_description: 0.60
+    brief_description: 0.40
+
+training:
+  learning_rate: 5.0e-5
+  weight_decay: 0.1
+  max_grad_norm: 1.0
+  epochs: 1
+  gradient_accumulation_steps: 4
+  scheduler:
+    type: "cosine"
+    warmup_steps: 100
+    num_cycles: 0.5
+  task_balance:
+    initial_text_only_ratio: 0.0
+    code_complement_ratio: 1.0
+    skeleton_cot: true
+  loss_weights:
+    text_task: 0.0
+    image_task: 0.0
+    code_complement_task: 1.0
+
+logging:
+  log_every: 50
+  save_every: 2000
+  val_every: 2000
+  val_max_samples: 500
+
+dataloader:
+  num_workers: 8
+  pin_memory: true
+  persistent_workers: true
+  prefetch_factor: 4
+
+seed: 2023
