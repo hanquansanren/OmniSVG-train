@@ -72,8 +72,8 @@ fi
 # Output directory for checkpoints and logs
 OUTPUT_DIR="./output"
 
-# Project name (leave empty for auto-generated name)
-PROJECT_NAME="omnisvg_4b_a6000_$(date +%Y%m%d_%H%M%S)"
+# Project name; override with PROJECT_NAME=... (output goes to ${OUTPUT_DIR}/${PROJECT_NAME})
+PROJECT_NAME="${PROJECT_NAME:-omnisvg_4b_a6000_$(date +%Y%m%d_%H%M%S)}"
 
 # Resume from checkpoint
 # Options:
