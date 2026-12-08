@@ -16,6 +16,7 @@
 #   POLL_SEC         轮询间隔，默认 45
 #   CKPT_SETTLE_SEC  checkpoint 内文件多久未修改才认为写完，默认 120
 #   WATCH_UNTIL_TRAIN_END  默认 1：train.py 结束后仍继续扫完待评测项再退出
+#   GPU_MAX_USED_MIB 已用显存低于该值才视为空闲，默认 1000
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
@@ -36,6 +37,8 @@ OUTPUT_TAG="${OUTPUT_TAG:-stage2_real_val}"
 TASKS="${TASKS:-complete}"
 WATCH_UNTIL_TRAIN_END="${WATCH_UNTIL_TRAIN_END:-1}"
 PRUNE_OPTIMIZER="${PRUNE_OPTIMIZER:-1}"
+# A GPU counts as free below this many MiB in use; another user keeps ~10GB on each 4090.
+GPU_MAX_USED_MIB="${GPU_MAX_USED_MIB:-1000}"
 
 _resolve_run_dir() {
   if [ -n "${RUN_DIR:-}" ] && [ -d "$RUN_DIR" ]; then
@@ -59,7 +62,7 @@ gpu_free() {
   local gpu="$1"
   local used
   used=$(nvidia-smi -i "$gpu" --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | tr -dc '0-9')
-  [ -n "$used" ] && [ "$used" -lt 1000 ]
+  [ -n "$used" ] && [ "$used" -lt "$GPU_MAX_USED_MIB" ]
 }
 
 ckpt_settled() {
