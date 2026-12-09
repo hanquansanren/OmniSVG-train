@@ -12,6 +12,8 @@ LOG="$REPO/logs/storage_cleanup.log"
 
 # The last entry keeps its newest step (step_30000) so that run can still be resumed exactly.
 PRIORITY=(
+  "output_stage2/omnisvg_stage2_p2a_fzcao_v12_20261208_021013"
+  "output/omnisvg_p1_multi17_v12_20261209_021710"
   "output_stage2/omnisvg_4b_20260707_063451"
   "output_stage2/omnisvg_stage2_4b_20260925_221047"
   "output_stage2/omnisvg_4b_20260708_091120"
