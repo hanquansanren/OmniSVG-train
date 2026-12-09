@@ -1272,6 +1272,10 @@ def generate_candidates(inputs, task_type, subtype, temperature, top_p, top_k, r
         'pad_token_id': PAD_TOKEN_ID,
         'bos_token_id': BOS_TOKEN_ID,
     }
+    # Diagnostic (E0.5): forbid EOS for the first N generated tokens. Default 0 = unchanged behaviour.
+    min_new = int(os.environ.get("OMNISVG_MIN_NEW_TOKENS", "0") or 0)
+    if min_new > 0:
+        gen_cfg['min_new_tokens'] = min_new
     if greedy:
         gen_cfg['do_sample'] = False
         # Greedy decoding is deterministic: extra return sequences would be identical
@@ -1639,6 +1643,7 @@ def process_image_to_svg(args):
                     "elapsed_sec": round(elapsed, 4),
                     "gen_seconds": round(gen_meta.get("gen_seconds") or 0.0, 4),
                     "output_tokens": out_tok,
+                    "candidate_output_tokens": [c.get("output_token_count") for c in candidates],
                     "num_candidates": len(candidates),
                 })
                 
