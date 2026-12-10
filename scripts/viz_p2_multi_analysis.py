@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Generate visual analysis figures for P2-multi (step_8000..14000) vs P2a and baselines."""
+"""Updated visual analysis for P2-multi: checkpoint selection (8k vs 10k/12k/14k),
+stage-2 inference-side trick ablations (blowup guard / relaxed threshold / 5-cand consensus),
+and qualitative error maps.
+"""
 import csv
 import json
 import sys
@@ -23,14 +26,12 @@ plt.rcParams["axes.unicode_minus"] = False
 
 P2A = "omnisvg_stage2_p2a_fzcao_v12_20261208_021013"
 P2M = "omnisvg_stage2_p2_multi17_v12_20261209_185054"
-V12R = "omnisvg_stage2v12_4b_a6000_20261122_165503"
 
 
 def eval_run_pr(dset: str, tag: str):
     tdir = REPO / "eval" / dset
     rd = REPO / "eval_results" / f"{dset}_{tag}"
-    sp = rd / "task2_complete_pp/metrics_cand1_overlay/complete_summary.json"
-    s = json.loads(sp.read_text())
+    s = json.loads((rd / "task2_complete_pp/metrics_cand1_overlay/complete_summary.json").read_text())
     ids = [r["id"] for r in csv.DictReader(open(tdir / "test_meta.csv"))]
     tp = fp = fn = tot_m = 0
     for u in ids:
@@ -43,102 +44,82 @@ def eval_run_pr(dset: str, tag: str):
         P = over(Iimg, layer) if layer is not None else Iimg
         C = (P.mean(2) < 0.5) & ~I
         tp += int((C & M).sum()); fp += int((C & ~M).sum()); fn += int((M & ~C).sum()); tot_m += int(M.sum())
-    prec = tp / max(1, tp + fp)
-    rec = tp / max(1, tp + fn)
+    prec = tp / max(1, tp + fp); rec = tp / max(1, tp + fn)
     f1 = 2 * prec * rec / max(1e-9, prec + rec)
-    fpgt = fp / max(1, tot_m)
-    return {"lpips": s["lpips"], "mse": s["mse"], "ssim": s["ssim"], "ok": s["num_ok"], "n": s["num_samples"],
-            "P": prec, "R": rec, "F1": f1, "FPGT": fpgt}
+    return {"lpips": s["lpips"], "mse": s["mse"], "P": prec, "R": rec, "F1": f1, "FPGT": fp / max(1, tot_m)}
 
 
-def make_comp_vis(dset: str, uid: str, tag: str | None):
-    """Return (overlay_rgb_uint8, err_map_uint8, sample_f1, has_output).
-    Error map: dark-gray=input ink, green=TP, red=FP (over-completed), blue=FN (missed).
-    """
-    tdir = REPO / "eval" / dset
-    Iimg = load_png_on_canvas(str(tdir / "png" / f"{uid}.png"), 200)
-    I = Iimg.mean(2) < 0.5
-    G = np.asarray(Image.open(tdir / "gt200" / f"{uid}.png").convert("L")) < 128
-    M = G & ~I
-    has_out = False
-    if tag is not None:
-        f = REPO / "eval_results" / f"{dset}_{tag}" / "task2_complete_pp" / f"{uid}_candidate_1_completion.svg"
-        layer = render_svg_rgba(f.read_text(encoding="utf-8"), 200) if f.exists() else None
-        if layer is not None:
-            P = over(Iimg, layer)
-            has_out = True
-        else:
-            P = Iimg
-    else:
-        P = Iimg
-    C = (P.mean(2) < 0.5) & ~I
-    tp = int((C & M).sum()); fp = int((C & ~M).sum()); fn = int((M & ~C).sum())
-    f1 = 2 * tp / max(1, 2 * tp + fp + fn)
-
+def make_err_map(I, C, M):
     err = np.full((200, 200, 3), 255, dtype=np.uint8)
-    err[I] = [135, 135, 135]       # existing input stroke (gray)
-    err[C & M] = [34, 160, 65]     # TP (green)
-    err[C & ~M] = [225, 48, 65]    # FP (red)
-    err[~C & M] = [45, 120, 225]   # FN (blue)
-    return (np.clip(P, 0, 1) * 255).astype(np.uint8), err, f1, has_out
+    err[I] = [135, 135, 135]       # existing input
+    err[C & M] = [34, 160, 65]     # TP green
+    err[C & ~M] = [225, 48, 65]    # FP red
+    err[~C & M] = [45, 120, 225]   # FN blue
+    return err
 
 
-def plot_01_metrics():
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.5, 5.6), dpi=160)
+def plot_01_updated():
+    """Left: why step_8000 is chosen (8k/10k/12k/14k on stage2_v12 & real31_2_vt).
+    Right: real31_2_vt inference-side trick ablations (guard / relax / 5-cand vote).
+    """
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(15.8, 5.6), dpi=160)
 
-    # Left: 3-tier LPIPS comparison
-    dsets = ["stage2_fzcao_v12val", "stage2_v12", "real31_2_vt"]
-    dlabels = ["同字体+合成残缺\n(fzcao_v12val, n=60)", "真实字形+合成残缺\n(stage2_v12, n=80)", "真实字形+真实残缺\n(real31_2_vt, n=40)"]
-    no_comp = {"stage2_fzcao_v12val": 0.0480, "stage2_v12": 0.0872, "real31_2_vt": 0.1130}
-    models = [
-        ("不补全基线", None, "#bdbdbd"),
-        ("step_330000", "svg_step_330000", "#737373"),
-        ("V12 RealSVG best", f"{V12R}_best_model", "#9e9ac8"),
-        ("P2a (单字体 s8k)", f"{P2A}_step_8000", "#2171b5"),
-        ("P2-multi (多字体 s8k)", f"{P2M}_step_8000", "#d94701"),
-        ("P2-multi (s12k)", f"{P2M}_step_12000", "#fd8d3c"),
-    ]
-    x = np.arange(len(dsets))
-    w = 0.135
-    for idx, (lbl, tag, col) in enumerate(models):
-        vals = []
-        for ds in dsets:
-            if tag is None:
-                vals.append(no_comp[ds])
-            else:
-                vals.append(eval_run_pr(ds, tag)["lpips"])
-        bars = ax1.bar(x + (idx - 2.5) * w, vals, w, label=lbl, color=col, edgecolor="#222222", linewidth=0.4)
-        for b, v in zip(bars, vals):
-            ax1.text(b.get_x() + b.get_width() / 2, v + 0.002, f"{v:.3f}", ha="center", va="bottom", fontsize=6.6, rotation=90)
+    # Left: checkpoint selection curve (8k..14k)
+    steps = [8000, 10000, 12000, 14000]
+    x = np.arange(len(steps))
+    w = 0.24
+    s2_lp = [eval_run_pr("stage2_v12", f"{P2M}_step_{st}")["lpips"] for st in steps]
+    r3_lp = [eval_run_pr("real31_2_vt", f"{P2M}_step_{st}")["lpips"] for st in steps]
+    s2_f1 = [eval_run_pr("stage2_v12", f"{P2M}_step_{st}")["F1"] for st in steps]
+    s2_fpgt = [eval_run_pr("stage2_v12", f"{P2M}_step_{st}")["FPGT"] for st in steps]
+
+    b1 = ax1.bar(x - w / 2, s2_lp, w, color=["#006d2c", "#fd8d3c", "#fd8d3c", "#fd8d3c"],
+                 edgecolor="#222222", lw=0.6, label="stage2_v12 LPIPS↓ (选ckpt依据)")
+    b2 = ax1.bar(x + w / 2, r3_lp, w, color=["#2171b5", "#9ecae1", "#9ecae1", "#9ecae1"],
+                 edgecolor="#222222", lw=0.6, label="real31_2_vt LPIPS↓ (仅参考)")
+    ax1.axhline(0.0872, color="#006d2c", ls=":", lw=1.1, alpha=0.8, label="stage2_v12 不补全 (0.087)")
+    ax1.axhline(0.1130, color="#d62728", ls="--", lw=1.2, alpha=0.85, label="real31_2_vt 不补全 (0.113)")
+    for b, v, f1, fg in zip(b1, s2_lp, s2_f1, s2_fpgt):
+        ax1.text(b.get_x() + b.get_width() / 2, v + 0.003, f"{v:.3f}\nFP {fg:.2f}",
+                 ha="center", va="bottom", fontsize=7.2, fontweight="bold")
+    for b, v in zip(b2, r3_lp):
+        ax1.text(b.get_x() + b.get_width() / 2, v + 0.003, f"{v:.3f}",
+                 ha="center", va="bottom", fontsize=7.4, fontweight="bold")
     ax1.set_xticks(x)
-    ax1.set_xticklabels(dlabels, fontsize=9)
+    ax1.set_xticklabels(["step_8000\n(选中主ckpt)", "step_10000", "step_12000", "step_14000"], fontsize=9)
     ax1.set_ylim(0, 0.185)
     ax1.set_ylabel("LPIPS ↓ (越低越好)", fontsize=10)
-    ax1.set_title("三级测试集 LPIPS 对比：P2-multi vs P2a 与基线", fontsize=11, fontweight="bold")
+    ax1.set_title("为什么选 step_8000：后半段合成集与真实集双料最优", fontsize=11, fontweight="bold")
     ax1.legend(loc="upper left", fontsize=7.8, ncol=2)
-    ax1.grid(axis="y", linestyle=":", alpha=0.5)
+    ax1.grid(axis="y", ls=":", alpha=0.5)
 
-    # Right: step 8k..14k Recall & FP/GT trajectory on stage2_v12 and real31_2_vt
-    steps = [8000, 10000, 12000, 14000]
-    p2a_s2 = [eval_run_pr("stage2_v12", f"{P2A}_step_{st}") for st in steps]
-    p2m_s2 = [eval_run_pr("stage2_v12", f"{P2M}_step_{st}") for st in steps]
-    p2m_r3 = [eval_run_pr("real31_2_vt", f"{P2M}_step_{st}") for st in steps]
-    p2a_r3 = [eval_run_pr("real31_2_vt", f"{P2A}_step_{st}") for st in steps]
+    # Right: real31_2_vt inference-side trick ablations (verified numbers from task-220 & task-208)
+    labels = [
+        "P2a s8k\nraw",
+        "P2a s8k\n+防爆屏",
+        "P2a s8k\n+5候选投票",
+        "P2-multi\ns8k raw",
+        "P2-multi\n+放宽阈值\n+防爆屏",
+        "P2-multi\n+5候选投票",
+        "P2-multi\n+防爆屏\n(最优)",
+    ]
+    lpips_v = [0.1289, 0.1233, 0.1174, 0.1263, 0.1151, 0.1148, 0.1131]
+    prec_v  = [0.243,  0.254,  0.356,  0.238,  0.409,  0.390,  0.452]
+    cols    = ["#9ecae1", "#6baed6", "#2171b5", "#fdae6b", "#fd8d3c", "#e6550d", "#006d2c"]
 
-    ax2.plot(steps, [d["R"] for d in p2m_s2], "o-", color="#d94701", lw=2.0, label="P2-multi stage2_v12 召回 R↑")
-    ax2.plot(steps, [d["R"] for d in p2a_s2], "o--", color="#2171b5", lw=1.8, label="P2a stage2_v12 召回 R↑")
-    ax2.plot(steps, [d["FPGT"] for d in p2m_s2], "s-", color="#e31a1c", lw=2.0, label="P2-multi stage2_v12 多补 FP/GT↓")
-    ax2.plot(steps, [d["FPGT"] for d in p2a_s2], "s--", color="#6baed6", lw=1.8, label="P2a stage2_v12 多补 FP/GT↓")
-    ax2.plot(steps, [d["FPGT"] for d in p2m_r3], "^-", color="#800026", lw=1.6, alpha=0.85, label="P2-multi real31_2_vt 多补 FP/GT↓")
-    ax2.plot(steps, [d["FPGT"] for d in p2a_r3], "^--", color="#08306b", lw=1.5, alpha=0.75, label="P2a real31_2_vt 多补 FP/GT↓")
-    ax2.set_xticks(steps)
-    ax2.set_xticklabels([f"{s//1000}k" for s in steps], fontsize=9.5)
-    ax2.set_ylim(0, 1.22)
-    ax2.set_xlabel("训练步数（后半段）", fontsize=10)
-    ax2.set_ylabel("像素召回 R / 多补比 FP÷GT", fontsize=10)
-    ax2.set_title("后半段演进：P2-multi 召回更高，但 10k 后多补 (FP/GT) 明显放大", fontsize=10.5, fontweight="bold")
-    ax2.legend(loc="upper left", fontsize=7.6, ncol=2)
-    ax2.grid(True, linestyle=":", alpha=0.5)
+    x2 = np.arange(len(labels))
+    bars2 = ax2.bar(x2, lpips_v, color=cols, width=0.62, edgecolor="#222222", lw=0.5)
+    ax2.axhline(0.1130, color="#d62728", ls="--", lw=1.3, label="不补全验收线 (LPIPS 0.1130)")
+    for b, lp, pr in zip(bars2, lpips_v, prec_v):
+        ax2.text(b.get_x() + b.get_width() / 2, lp + 0.0012, f"{lp:.4f}\n(P {pr:.2f})",
+                 ha="center", va="bottom", fontsize=7.3, fontweight="bold")
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(labels, fontsize=8.2)
+    ax2.set_ylim(0.095, 0.142)
+    ax2.set_ylabel("real31_2_vt LPIPS ↓ (括号为 Precision ↑)", fontsize=9.5)
+    ax2.set_title("二阶段推理侧 Trick 消融（real31_2_vt，全程零 GT）", fontsize=11, fontweight="bold")
+    ax2.legend(loc="upper right", fontsize=8.5)
+    ax2.grid(axis="y", ls=":", alpha=0.5)
 
     plt.tight_layout()
     p = OUT / "01_p2_multi_metrics.png"
@@ -147,98 +128,66 @@ def plot_01_metrics():
     print(f"Saved {p}")
 
 
-def plot_02_stage2_v12_gallery():
-    dset = "stage2_v12"
-    ids = [r["id"] for r in csv.DictReader(open(REPO / "eval" / dset / "test_meta.csv"))]
-    by_char = {}
-    for u in ids:
-        ch_code = u.split("_")[0]
-        by_char.setdefault(ch_code, []).append(u)
-
-    # Pick 1 representative sample per char where P2m_s8k produces output and has clear visual contrast
-    chosen = []
-    for ch_code in sorted(by_char):
-        best_u = None
-        best_score = -1e9
-        for u in by_char[ch_code]:
-            _, _, f1_m, ok_m = make_comp_vis(dset, u, f"{P2M}_step_8000")
-            _, _, f1_a, _ = make_comp_vis(dset, u, f"{P2A}_step_8000")
-            score = (1.0 if ok_m else 0.0) + f1_m + 0.3 * abs(f1_m - f1_a)
-            if score > best_score:
-                best_score = score; best_u = u
-        chosen.append(best_u)
-
-    titles = ["残缺输入", "GT 完整字形", "step_330000\n(误差图)", "P2a s8k\n(单字体误差图)", "P2-multi s8k\n(多字体补全)", "P2-multi s8k\n(误差:绿TP/红FP/蓝FN)"]
-    fig, axes = plt.subplots(len(chosen), 6, figsize=(12.2, 20.5), dpi=140)
-    for r, u in enumerate(chosen):
-        ch = chr(int(u.split("_")[0], 16))
-        inp = (load_png_on_canvas(str(REPO / "eval" / dset / "png" / f"{u}.png"), 200) * 255).astype(np.uint8)
-        gt = np.asarray(Image.open(REPO / "eval" / dset / "gt200" / f"{u}.png").convert("RGB"))
-        _, err_330, f1_330, _ = make_comp_vis(dset, u, "svg_step_330000")
-        _, err_p2a, f1_p2a, _ = make_comp_vis(dset, u, f"{P2A}_step_8000")
-        ov_p2m, err_p2m, f1_p2m, _ = make_comp_vis(dset, u, f"{P2M}_step_8000")
-        row_imgs = [inp, gt, err_330, err_p2a, ov_p2m, err_p2m]
-        row_lbls = [None, None, f"F1 {f1_330:.2f}", f"F1 {f1_p2a:.2f}", None, f"F1 {f1_p2m:.2f}"]
-        for c_idx, (img, lbl) in enumerate(zip(row_imgs, row_lbls)):
-            ax = axes[r, c_idx]
-            ax.imshow(img)
-            ax.set_xticks([]); ax.set_yticks([])
-            for sp in ax.spines.values():
-                sp.set_edgecolor("#cccccc"); sp.set_linewidth(0.7)
-            if r == 0:
-                ax.set_title(titles[c_idx], fontsize=9, fontweight="bold", pad=5)
-            if c_idx == 0:
-                ax.set_ylabel(f"{ch}\n{u.split('_')[-1]}", fontsize=9.2, rotation=0, labelpad=26, va="center", fontweight="bold")
-            if lbl:
-                val = float(lbl.split()[-1])
-                col = "#006d2c" if val >= 0.70 else ("#b35806" if val >= 0.45 else "#c51b7d")
-                ax.set_xlabel(lbl, fontsize=8, color=col, fontweight="bold", labelpad=2)
-
-    fig.suptitle("stage2_v12（真实字形 + 合成残缺）10 字对比：灰=输入 / 绿=补对TP / 红=多补FP / 蓝=漏补FN", fontsize=12, fontweight="bold", y=0.995)
-    plt.tight_layout(rect=[0, 0, 1, 0.988])
-    p = OUT / "02_p2_stage2_v12_gallery.png"
-    plt.savefig(p, bbox_inches="tight")
-    plt.close(fig)
-    print(f"Saved {p}")
-
-
-def plot_03_real31_2_vt_gallery():
+def plot_04_trick_demo():
+    """Visual demo of Trick 1 (blowup guard |C|/|I|<=0.50) & Trick 3 (5-cand pixel vote >=3/5)
+    on the 3 caught blowups + 3 clean completions in real31_2_vt for P2-multi s8k.
+    """
     dset = "real31_2_vt"
-    ids = [r["id"] for r in csv.DictReader(open(REPO / "eval" / dset / "test_meta.csv"))]
-    by_char = {}
-    for u in ids:
-        by_char.setdefault(u.split("_")[0], []).append(u)
+    tdir = REPO / "eval" / dset
+    tag = f"{P2M}_step_8000"
+    d_def = REPO / f"eval_results/{dset}_{tag}/task2_complete_pp"
+    d_s4  = REPO / f"eval_results/{dset}_s4t0.3_{tag}/task2_complete_pp"
 
-    # Pick 1 sample per char: prefer samples where P2m_s8k or P2m_s12k actually generated completion
-    chosen = []
-    for ch_code in sorted(by_char):
-        best_u = None
-        best_score = -1e9
-        for u in by_char[ch_code]:
-            _, _, f1_m8, ok_m8 = make_comp_vis(dset, u, f"{P2M}_step_8000")
-            _, _, f1_m12, ok_m12 = make_comp_vis(dset, u, f"{P2M}_step_12000")
-            _, _, f1_a8, ok_a8 = make_comp_vis(dset, u, f"{P2A}_step_8000")
-            score = (2.0 if ok_m8 else 0.0) + (1.0 if ok_m12 else 0.0) + (0.5 if ok_a8 else 0.0) + f1_m8 + f1_m12
-            if score > best_score:
-                best_score = score; best_u = u
-        chosen.append(best_u)
+    samples = [
+        ("U4ED8_real_v02", "爆屏被拦截"),
+        ("U706B_real_v04", "爆屏被拦截"),
+        ("U706B_real_v03", "爆屏被拦截"),
+        ("U5949_real_v02", "正常补全保留"),
+        ("U5B98_real_v04", "正常补全保留"),
+        ("U9ED1_real_v04", "正常补全保留"),
+    ]
 
-    titles = ["真实残缺输入", "GT 完整字形", "P2a s8k\n(单字体误差图)", "P2-multi s8k\n(主ckpt误差图)", "P2-multi s12k\n(高召回/高FP误差图)", "P2-multi s8k\n(补全叠加效果)"]
-    fig, axes = plt.subplots(len(chosen), 6, figsize=(12.2, 20.5), dpi=140)
-    for r, u in enumerate(chosen):
+    titles = ["真实残缺输入", "GT 完整字形", "P2-multi s8k\n原始输出(误差图)", "Trick 1: 防爆屏\n(|C|/|I|≤0.50)", "Trick 3: 5候选\n像素多数票(≥3/5)"]
+    fig, axes = plt.subplots(len(samples), 5, figsize=(11.2, 13.0), dpi=140)
+
+    for r, (u, role) in enumerate(samples):
         ch = chr(int(u.split("_")[0][1:], 16))
-        inp = (load_png_on_canvas(str(REPO / "eval" / dset / "png" / f"{u}.png"), 200) * 255).astype(np.uint8)
-        gt = np.asarray(Image.open(REPO / "eval" / dset / "gt200" / f"{u}.png").convert("RGB"))
-        _, err_a8, f1_a8, ok_a8 = make_comp_vis(dset, u, f"{P2A}_step_8000")
-        ov_m8, err_m8, f1_m8, ok_m8 = make_comp_vis(dset, u, f"{P2M}_step_8000")
-        _, err_m12, f1_m12, ok_m12 = make_comp_vis(dset, u, f"{P2M}_step_12000")
-        row_imgs = [inp, gt, err_a8, err_m8, err_m12, ov_m8]
+        Iimg = load_png_on_canvas(str(tdir / "png" / f"{u}.png"), 200)
+        I = Iimg.mean(2) < 0.5
+        G = np.asarray(Image.open(tdir / "gt200" / f"{u}.png").convert("L")) < 128
+        M = G & ~I
+        inp_rgb = (Iimg * 255).astype(np.uint8)
+        gt_rgb = np.asarray(Image.open(tdir / "gt200" / f"{u}.png").convert("RGB"))
+
+        # Load 5 slots
+        paths = [d_def / f"{u}_candidate_1_completion.svg"] + [d_s4 / f"{u}_candidate_{k}_completion.svg" for k in range(1, 5)]
+        Cs, blows = [], []
+        for pth in paths:
+            layer = render_svg_rgba(pth.read_text(encoding="utf-8"), 200) if pth.exists() else None
+            if layer is None:
+                Cs.append(np.zeros_like(I)); blows.append(False)
+            else:
+                P = over(Iimg, layer)
+                C = (P.mean(2) < 0.5) & ~I
+                Cs.append(C); blows.append((C.sum() / max(1, I.sum())) > 0.50)
+
+        C_raw = Cs[0]
+        ratio = C_raw.sum() / max(1, I.sum())
+        C_guard = np.zeros_like(I) if blows[0] else C_raw
+
+        valid_Cs = [c for c, b in zip(Cs, blows) if not b]
+        C_vote = (np.sum([c.astype(np.int32) for c in valid_Cs], axis=0) >= 3) if valid_Cs else np.zeros_like(I)
+
+        def f1_of(C):
+            tp = int((C & M).sum()); fp = int((C & ~M).sum()); fn = int((M & ~C).sum())
+            return 2 * tp / max(1, 2 * tp + fp + fn)
+
+        row_imgs = [inp_rgb, gt_rgb, make_err_map(I, C_raw, M), make_err_map(I, C_guard, M), make_err_map(I, C_vote, M)]
         row_lbls = [
             None, None,
-            f"F1 {f1_a8:.2f}" if ok_a8 else "无输出(退回)",
-            f"F1 {f1_m8:.2f}" if ok_m8 else "无输出(退回)",
-            f"F1 {f1_m12:.2f}" if ok_m12 else "无输出(退回)",
-            None,
+            f"|C|/|I|={ratio:.2f} | F1 {f1_of(C_raw):.2f}",
+            ("已拦截退回 (安全)" if blows[0] else f"放行保留 | F1 {f1_of(C_guard):.2f}"),
+            f"有效票 {len(valid_Cs)}/5 | F1 {f1_of(C_vote):.2f}",
         ]
         for c_idx, (img, lbl) in enumerate(zip(row_imgs, row_lbls)):
             ax = axes[r, c_idx]
@@ -247,26 +196,22 @@ def plot_03_real31_2_vt_gallery():
             for sp in ax.spines.values():
                 sp.set_edgecolor("#cccccc"); sp.set_linewidth(0.7)
             if r == 0:
-                ax.set_title(titles[c_idx], fontsize=9, fontweight="bold", pad=5)
+                ax.set_title(titles[c_idx], fontsize=9.2, fontweight="bold", pad=5)
             if c_idx == 0:
-                ax.set_ylabel(f"{ch}\n{u.split('_')[-1]}", fontsize=9.2, rotation=0, labelpad=26, va="center", fontweight="bold")
+                ax.set_ylabel(f"{ch} {u.split('_')[-1]}\n({role})", fontsize=8.5, rotation=0, labelpad=40, va="center", fontweight="bold",
+                              color="#c51b7d" if "拦截" in role else "#006d2c")
             if lbl:
-                if "无输出" in lbl:
-                    col = "#666666"
-                else:
-                    val = float(lbl.split()[-1])
-                    col = "#006d2c" if val >= 0.40 else ("#b35806" if val >= 0.20 else "#c51b7d")
-                ax.set_xlabel(lbl, fontsize=7.8, color=col, fontweight="bold", labelpad=2)
+                col = "#c51b7d" if (c_idx == 2 and blows[0]) else ("#006d2c" if ("拦截" in lbl or "保留" in lbl) else "#333333")
+                ax.set_xlabel(lbl, fontsize=7.6, color=col, fontweight="bold", labelpad=2)
 
-    fig.suptitle("real31_2_vt（真实残缺）10 字诊断：灰=输入 / 绿=补对TP / 红=多补FP / 蓝=漏补FN", fontsize=12, fontweight="bold", y=0.995)
-    plt.tight_layout(rect=[0, 0, 1, 0.988])
-    p = OUT / "03_p2_real31_2_vt_gallery.png"
+    fig.suptitle("二阶段推理侧 Trick 直观效果：防爆屏拦截（前 3 行）与正常放行（后 3 行）", fontsize=12, fontweight="bold", y=0.995)
+    plt.tight_layout(rect=[0, 0, 1, 0.985])
+    p = OUT / "04_p2_guard_and_consensus_demo.png"
     plt.savefig(p, bbox_inches="tight")
     plt.close(fig)
     print(f"Saved {p}")
 
 
 if __name__ == "__main__":
-    plot_01_metrics()
-    plot_02_stage2_v12_gallery()
-    plot_03_real31_2_vt_gallery()
+    plot_01_updated()
+    plot_04_trick_demo()
