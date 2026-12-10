@@ -1191,7 +1191,10 @@ def is_valid_candidate(svg_str, img, subtype="illustration"):
     mean_val = img_array.mean()
     
     threshold = EMPTY_THRESHOLD_ILLUSTRATION if subtype == "illustration" else EMPTY_THRESHOLD_ICON
-    
+    _env_thr = os.environ.get("OMNISVG_EMPTY_THRESHOLD")
+    if _env_thr:
+        threshold = float(_env_thr)
+
     if mean_val > threshold:
         return False, "empty_image"
     
